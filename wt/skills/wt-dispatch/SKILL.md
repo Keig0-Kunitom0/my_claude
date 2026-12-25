@@ -22,7 +22,8 @@ description: "`/wt:*` コマンド専用の内部スキル。git worktree と he
 
 - **ブランチを作らない。** `CHECKOUT_MODE=branch` で明示された場合を除く。
   作業ブランチの作成は投入先のコマンド（`/implement-issue` 等）の責務
-- **`git fetch` しない。** 理由は手順0を参照
+- **`git fetch` しない。** 理由は手順0を参照。呼び出し元が必要な SHA を取得してから `BASE_REF` に渡す場合
+  （`/wt:review`）は、その取得は呼び出し元の責務である
 - **タスクを実行しない。** `herdr agent prompt` は人間の打鍵を代行して文字列を流し込むだけで、
   展開・実行は新セッション側で起きる。よってこのスキルは投入先のコマンドに依存しない
 
@@ -152,8 +153,41 @@ fi
 **危険なコマンドと同じファイルに載せること**に意味がある。別ファイルに置くと、
 CLAUDE.md だけ読んで実行に移られた場合に届かない。
 
-**`.claude/` はコピーも symlink もしない。** `settings.local.json` を共有すると、
-片方の設定変更がもう片方に波及する事故が起きる。
+**`.claude/` 全体はコピーも symlink もしない。** `settings.local.json` を共有すると、
+片方の設定変更がもう片方に波及する事故が起きる。成果物のディレクトリだけを手順3-2でリンクする。
+
+## 手順3-2: 成果物のディレクトリをリンクする
+
+投入先のコマンド（`/implement-issue`・`/review-pr`）は、成果物を**本体リポジトリ**の `.claude/` に保存する
+（worktree の撤収で消えないようにするため。下記「`BOOT_PROMPT` に必ず含めるもの」）。そのままだと、
+worktree の中から成果物を見るには本体リポジトリへ移動する必要がある。そこで、成果物のディレクトリだけを
+worktree からリンクする。
+
+| リンク | 条件 |
+|---|---|
+| `<WORKTREE>/.claude/steering` → `<REPO_ROOT>/.claude/steering` | 常に（リンク先が無ければ作る） |
+| `<WORKTREE>/.claude/reviews` → `<REPO_ROOT>/.claude/reviews` | 常に（リンク先が無ければ作る） |
+| `<WORKTREE>/.claude/rules` → `<REPO_ROOT>/.claude/rules` | リンク先が存在し、かつ git で追跡されていない場合だけ（追跡されていれば worktree にも既にあるため） |
+
+**リンクを作る前に、git が無視する場所かを確認する。** 無視されない場所にリンクを置くと、
+未追跡ファイルとして扱われ、`git add -A` などで**本体リポジトリの絶対パスを指すリンクがコミットされる**
+おそれがある。
+
+```bash
+git -C "$WORKTREE" check-ignore -q .claude/steering   # 終了コード 0 なら無視される
+```
+
+**無視されない場合はリンクを作らず**、その旨を手順6で報告する（`.gitignore` に `.claude/` を足すかは
+人間が決める）。無視される場合だけ、次のように作る。
+
+```bash
+mkdir -p "$WORKTREE/.claude" "$REPO_ROOT/.claude/steering" "$REPO_ROOT/.claude/reviews"
+ln -s "$REPO_ROOT/.claude/steering" "$WORKTREE/.claude/steering"
+ln -s "$REPO_ROOT/.claude/reviews"  "$WORKTREE/.claude/reviews"
+```
+
+**投入先のコマンドには、引き続き本体リポジトリの絶対パスを渡す**（下記）。リンクは人間が成果物を辿るための
+導線であり、保存先の指定の代わりにはしない。
 
 ## 手順4: セッションを起動してタスクを投入する
 
@@ -209,6 +243,7 @@ herdr agent wait "$NAME" --until working --timeout 120000
 | worktree パス | |
 | **派生元** `<BASE_DESC> (<BASE_SHA の短縮>)` | fetch しないため、古いかどうかを人間が判断する材料 |
 | 投入したタスク | |
+| 成果物へのリンク | 作ったリンク。`.claude/` が git に無視されずリンクを作らなかった場合はその旨 |
 | `agent wait` の結果 | `working` に到達したか |
 
 **`workspace_id` を必ず出す。** `herdr worktree remove` は `workspace_id` を required で要求し、
