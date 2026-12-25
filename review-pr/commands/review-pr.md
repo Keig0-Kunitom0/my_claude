@@ -1,7 +1,7 @@
 ---
 description: "PR URLを受け取り、最大11の専門サブエージェントに並列でレビューを委譲して結果を集約する"
 argument-hint: "<PR URL または PR番号/ブランチ名> [観点... | quick | full] [--context <path>...]"
-allowed-tools: ["Bash", "Glob", "Grep", "Read", "Write", "Edit", "Task"]
+allowed-tools: ["Bash", "Glob", "Grep", "Read", "Write", "Edit", "Task", "AskUserQuestion"]
 ---
 
 # PR Review（サブエージェント委譲版）
@@ -102,10 +102,29 @@ git rev-parse HEAD
 gh pr view {N} --json headRefOid --jq .headRefOid
 ```
 
-一致しなければ**レビューせずに中断**し、両方の SHA を報告して、作業場所を PR の最新に更新してから再実行するよう伝える。
 増分判定はローカルの HEAD で行うため、更新しないまま再レビューすると、PR に新しいコミットが積まれていても
-「変更なし」と誤って判定してしまう。**このコマンドは `git fetch` や checkout をしない**（作業場所の
-ブランチを切り替えるのは呼び出し元の責務であり、git worktree の中ではブランチの checkout 先を変えると衝突しうるため）。
+「変更なし」と誤って判定してしまう。一致しない場合は、作業場所の状態で次のように分ける。
+
+| 作業場所の状態 | 扱い |
+|---|---|
+| **detached HEAD** で、**未コミットの変更が無い**（`git status --porcelain` が空） | 両方の SHA を示し、`AskUserQuestion` で「PR の最新に更新してよいか」を確認する。同意が得られたら下記の手順で更新し、続行する。同意が得られなければ中断する |
+| ブランチ上にいる、または未コミットの変更がある | **更新せずに中断**し、両方の SHA を報告して、作業場所を PR の最新にしてから再実行するよう伝える |
+
+**更新の手順**（ブランチは動かさない）:
+
+```bash
+git fetch origin {headRefOid}          # PR の最新の head だけを取得する
+git checkout --detach {headRefOid}     # その SHA に切り替える（detached のまま）
+git rev-parse HEAD                     # headRefOid と一致したことを確認する
+```
+
+detached HEAD は、どのブランチにも属さない「読むだけ」の状態（レビュー用の git worktree など）なので、
+別の SHA に切り替えても作業は失われない。**ブランチ上にいる場合は更新しない。** 作者自身の作業ブランチや
+本体のリポジトリである可能性が高く、ブランチを動かしたり pull したりすると、作業中の内容や他の worktree と
+衝突しうるため。
+
+`git fetch` が失敗した場合（認証やネットワークの問題）は、更新せずに中断し、その旨を伝える。
+
 PR が無い場合（デフォルトブランチとの差分をレビューする場合）は、この確認を省く。
 
 現在の HEAD を `git rev-parse HEAD` で取得（以下 `HEAD`）し、以下で分岐する。
